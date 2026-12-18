@@ -46,6 +46,10 @@ silentAimManualEnabled = false
 silentAimFovEnabled = false
 silentAimTargetPart = "Cabeza"
 teamCheckEnabled = true
+triggerbotEnabled = false
+triggerbotRequireHold = false
+triggerbotDelay = 0.08
+triggerbotLastFire = 0
 espEnabled = false
 espColor = Color3.fromRGB(255, 255, 255)
 espSettings = { Glow = true }
@@ -993,11 +997,11 @@ function AutoTeleportMainAlt:FindVoteRemote()
     if r and r:IsA("RemoteFunction") then return r end
     return nil
 end
-
 function AutoTeleportMainAlt:FindVisibleMapVote()
     local pg = player:FindFirstChild("PlayerGui")
     local main = pg and pg:FindFirstChild("Main")
-    local mv = main and main:FindFirstChild("MapVoting")    local holder = mv and mv:FindFirstChild("VotingHolder")
+    local mv = main and main:FindFirstChild("MapVoting")
+    local holder = mv and mv:FindFirstChild("VotingHolder")
     if not holder then return nil end
     for _, b in ipairs(holder:GetChildren()) do
         if b:IsA("ImageButton") and b.Visible and b.Name ~= "" then return b.Name end
@@ -1992,11 +1996,11 @@ flyTouchGui.ResetOnSpawn = false
 flyTouchGui.DisplayOrder = 998
 flyTouchGui.Parent = player:WaitForChild("PlayerGui")
 
-function resetHoldButtons(registro)
-    for _, reset in ipairs(registro) do pcall(reset) end
+function resetHoldButtons(registro)    for _, reset in ipairs(registro) do pcall(reset) end
 end
 
-function createFlyPanel(ancho, alto, posicion, accent)    local frame = Instance.new("Frame")
+function createFlyPanel(ancho, alto, posicion, accent)
+    local frame = Instance.new("Frame")
     frame.Size = UDim2.fromOffset(ancho, alto)
     frame.Position = posicion
     frame.BackgroundColor3 = Color3.fromRGB(17, 0, 60)
@@ -2846,6 +2850,137 @@ Tabs.Aim:Space()
 Tabs.Aim:Divider()
 Tabs.Aim:Space()
 
+Tabs.Aim:Section({ Title = "Triggerbot", Icon = "solar:cursor-bold" })
+
+UIElements.TogTriggerbot = Tabs.Aim:Toggle({
+    Title = "Triggerbot",
+    Desc = "Dispara solo cuando la mira está sobre un enemigo. No dispara a aliados ni a tu equipo.",
+    Value = false,
+    Callback = function(v)
+        triggerbotEnabled = v
+    end
+})
+
+UIElements.TogTriggerHold = Tabs.Aim:Toggle({
+    Title = "Solo al mantener clic",
+    Desc = "Si está activo, solo dispara mientras mantienes el botón de ataque.",
+    Value = false,
+    Callback = function(v)
+        triggerbotRequireHold = v
+    end
+})
+
+Tabs.Aim:Slider({
+    Title = "Delay Triggerbot",
+    Desc = "Segundos entre disparos (más bajo = más rápido)",
+    Step = 0.01,
+    Value = { Min = 0.03, Max = 0.35, Default = 0.08 },
+    Callback = function(v) triggerbotDelay = v end
+})
+
+UIElements.TogTeamCheck = Tabs.Aim:Toggle({
+    Title = "Team Check",
+    Desc = "No apunta ni dispara a compañeros de equipo ni a marcados como aliados.",
+    Value = true,
+    Callback = function(v)
+        teamCheckEnabled = v
+    end
+})
+
+-- Triggerbot: ray desde el centro de la pantalla → solo enemigos válidos
+task.spawn(function()
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    rayParams.IgnoreWater = true
+
+    local function isAttackHeld()
+        if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+            return true
+        end
+        -- touch / mobile: si no hay hold requirement, no bloquea
+        if UserInputService.TouchEnabled then
+            return true
+        end
+        return false
+    end
+
+    local function resolvePlayerFromPart(part)
+        if not part then return nil end
+        local model = part:FindFirstAncestorOfClass("Model")
+        if not model then return nil end
+        return Players:GetPlayerFromCharacter(model)
+    end
+
+    while true do
+        local dt = task.wait(0.016)
+        if not triggerbotEnabled then continue end
+        if isInLobbyState() or not IsInMatchStrict() then continue end
+        if triggerbotRequireHold and not isAttackHeld() then continue end
+
+        local now = os.clock()
+        if (now - (triggerbotLastFire or 0)) < (triggerbotDelay or 0.08) then continue end
+
+        local char = player.Character
+        if not char then continue end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then continue end
+
+        local tool = char:FindFirstChildOfClass("Tool")
+        if not tool or not tool:IsA("Tool") then continue end
+        if isKnifeTool(tool) or tool.Name == "delete" then continue end
+        if isReloading(tool) then continue end
+
+        local cam = workspace.CurrentCamera
+        if not cam then continue end
+
+        local vp = cam.ViewportSize
+        local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+        local okRay, unitRay = pcall(function()
+            return cam:ViewportPointToRay(center.X, center.Y)
+        end)
+        if not okRay or not unitRay then continue end
+
+        rayParams.FilterDescendantsInstances = { char }
+        local result = workspace:Raycast(unitRay.Origin, unitRay.Direction * 1200, rayParams)
+        if not result or not result.Instance then continue end
+
+        local hitPart = result.Instance
+        -- hitboxes propias del hub: el nombre puede ser Cuerpo/Head/etc soldado al enemigo
+        local targetPlayer = resolvePlayerFromPart(hitPart)
+        if not targetPlayer then
+            -- si es una caja de hitbox hija del character
+            local parentModel = hitPart.Parent
+            if parentModel and parentModel:IsA("Model") then
+                targetPlayer = Players:GetPlayerFromCharacter(parentModel)
+            end
+        end
+        if not targetPlayer then continue end
+
+        -- filtro aliados / equipo / lobby / muerto / forcefield
+        if not isValidEnemy(targetPlayer) then continue end
+
+        -- confirmación extra: el humanoid del objetivo sigue vivo
+        local tChar = targetPlayer.Character
+        local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
+        if not tHum or tHum.Health <= 0 then continue end
+        if tChar:FindFirstChildOfClass("ForceField") then continue end
+
+        triggerbotLastFire = now
+        pcall(function()
+            tool:Activate()
+            task.delay(0.04, function()
+                if tool.Parent == char then
+                    pcall(function() tool:Deactivate() end)
+                end
+            end)
+        end)
+    end
+end)
+
+Tabs.Aim:Space()
+Tabs.Aim:Divider()
+Tabs.Aim:Space()
+
 Tabs.Aim:Section({ Title = "Silent Aim + Fov", Icon = "solar:radar-bold" })
 
 UIElements.TogSilentAimManual = Tabs.Aim:Toggle({
@@ -2860,8 +2995,7 @@ UIElements.TogSilentAimManual = Tabs.Aim:Toggle({
 UIElements.DropSilentAimPart = Tabs.Aim:Dropdown({
     Title = "Target: Parte del cuerpo",
     Values = { "Cabeza", "Torso", "Cuerpo Completo" },
-    Value = "Cabeza",
-    Callback = function(Value) silentAimTargetPart = Value end
+    Value = "Cabeza",    Callback = function(Value) silentAimTargetPart = Value end
 })
 
 UIElements.TogSilentAimFOV = Tabs.Aim:Toggle({
@@ -2995,7 +3129,8 @@ task.spawn(function()
                             for _, part in ipairs(p.Character:GetChildren()) do
                                 if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
                                     ProcesarParte(part)
-                                end                            end
+                                end
+                            end
                         end
                     end
                 end
@@ -3859,8 +3994,7 @@ end
 task.spawn(function()
     while task.wait(0.2) do
         local char = player.Character
-        if not char then continue end
-        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not char then continue end        local hum = char:FindFirstChildOfClass("Humanoid")
         if not hum then continue end
         if hum.Health <= 0 then continue end
         if hum.MoveDirection.Magnitude >= 0.1 then continue end
@@ -3994,7 +4128,8 @@ KillSounds = {
     { Name = "Enrique",         Id = "100688006999379" },
     { Name = "Magia de anime",  Id = "109296938403067" },
     { Name = "Risa anime",      Id = "93739527256723" },
-    { Name = "Gemido",          Id = "94981264286350" },    { Name = "Magic 2",         Id = "100507897550384" },
+    { Name = "Gemido",          Id = "94981264286350" },
+    { Name = "Magic 2",         Id = "100507897550384" },
     { Name = "OwO",             Id = "71942674274967" },
     { Name = "SEMPAI >.<",      Id = "115498703521334" },
     { Name = "Ahhh:3",          Id = "83559496188823" },
@@ -4858,8 +4993,7 @@ Tabs.Emotes:Toggle({ Title = "Repetir en bucle", Desc = "Actívalo solo si el em
 
 function refreshEmoteDropdown()
     local options = {}
-    for _, emote in ipairs(EmoteList) do table.insert(options, emoteOptionLabel(emote)) end
-    if EmoteDropdown and EmoteDropdown.Refresh then EmoteDropdown:Refresh(options) end
+    for _, emote in ipairs(EmoteList) do table.insert(options, emoteOptionLabel(emote)) end    if EmoteDropdown and EmoteDropdown.Refresh then EmoteDropdown:Refresh(options) end
 end
 
 Tabs.Emotes:Button({
@@ -4993,7 +5127,8 @@ function setHeadless(enabled)
         end
         if insertedHeadlessAccessory then return end
 
-        local success, result = pcall(function()            return game:GetObjects("rbxassetid://" .. tostring(HEADLESS_ASSET_ID))
+        local success, result = pcall(function()
+            return game:GetObjects("rbxassetid://" .. tostring(HEADLESS_ASSET_ID))
         end)
 
         if success and result and #result > 0 then
@@ -5254,6 +5389,8 @@ Tabs.Guardado:Button({
                 ["Auto Shoot"] = autoShootEnabled,
                 ["Auto Shoot Agresivo"] = autoShootAgresivoEnabled,
                 ["Equipar pistola"] = equipGunEnabled,
+                ["Triggerbot"] = triggerbotEnabled,
+                ["Triggerbot Hold"] = triggerbotRequireHold,
                 ["Silent Aim (Manual)"] = silentAimManualEnabled,
                 ["Silent Aim (FOV)"] = silentAimFovEnabled,
                 ["Mostrar Círculo FOV"] = fovVisiblePreference,
@@ -5279,6 +5416,7 @@ Tabs.Guardado:Button({
             },
             Sliders = {
                 ["Tamaño del FOV"] = fovRadius,
+                ["Delay Triggerbot"] = triggerbotDelay,
                 ["Tamaño de Hitbox"] = hitboxSize,
                 ["Tamaño Hitbox Grande"] = hitboxBigSize,
                 ["Volumen Kill Sound"] = KillSoundVolume,
@@ -5335,6 +5473,14 @@ Tabs.Guardado:Button({
                     if decoded.Toggles["Auto Shoot"] ~= nil then autoShootEnabled = decoded.Toggles["Auto Shoot"] secureLoadToggle(UIElements.TogAutoShoot, autoShootEnabled) end
                     if decoded.Toggles["Auto Shoot Agresivo"] ~= nil then autoShootAgresivoEnabled = decoded.Toggles["Auto Shoot Agresivo"] secureLoadToggle(UIElements.TogAutoShootAgr, autoShootAgresivoEnabled) end
                     if decoded.Toggles["Equipar pistola"] ~= nil then equipGunEnabled = decoded.Toggles["Equipar pistola"] secureLoadToggle(UIElements.TogEquipGun, equipGunEnabled) end
+                    if decoded.Toggles["Triggerbot"] ~= nil then
+                        triggerbotEnabled = decoded.Toggles["Triggerbot"]
+                        secureLoadToggle(UIElements.TogTriggerbot, triggerbotEnabled)
+                    end
+                    if decoded.Toggles["Triggerbot Hold"] ~= nil then
+                        triggerbotRequireHold = decoded.Toggles["Triggerbot Hold"]
+                        secureLoadToggle(UIElements.TogTriggerHold, triggerbotRequireHold)
+                    end
                     if decoded.Toggles["Silent Aim (Manual)"] ~= nil then silentAimManualEnabled = decoded.Toggles["Silent Aim (Manual)"] secureLoadToggle(UIElements.TogSilentAimManual, silentAimManualEnabled) end
                     if decoded.Toggles["Silent Aim (FOV)"] ~= nil then silentAimFovEnabled = decoded.Toggles["Silent Aim (FOV)"] secureLoadToggle(UIElements.TogSilentAimFOV, silentAimFovEnabled) end
                     if decoded.Toggles["Mostrar Círculo FOV"] ~= nil then fovVisiblePreference = decoded.Toggles["Mostrar Círculo FOV"] secureLoadToggle(UIElements.TogShowFOV, fovVisiblePreference) end
@@ -5348,7 +5494,10 @@ Tabs.Guardado:Button({
                     if decoded.Toggles["Hitbox Invisible"] ~= nil then hitboxInvisible = decoded.Toggles["Hitbox Invisible"] end
                     if decoded.Toggles["Hitbox Grande"] ~= nil then hitboxBigEnabled = decoded.Toggles["Hitbox Grande"] end
                     if decoded.Toggles["Hitbox Grande Invisible"] ~= nil then hitboxBigInvisible = decoded.Toggles["Hitbox Grande Invisible"] end
-                    if decoded.Toggles["Team Check"] ~= nil then teamCheckEnabled = decoded.Toggles["Team Check"] end
+                    if decoded.Toggles["Team Check"] ~= nil then
+                        teamCheckEnabled = decoded.Toggles["Team Check"]
+                        secureLoadToggle(UIElements.TogTeamCheck, teamCheckEnabled)
+                    end
                     if decoded.Toggles["Headless"] ~= nil then
                         HeadlessEnabled = decoded.Toggles["Headless"]
                         if HeadlessEnabled then setHeadless(true) else setHeadless(false) end
@@ -5384,6 +5533,7 @@ Tabs.Guardado:Button({
                 end
                 if decoded.Sliders then
                     if decoded.Sliders["Tamaño del FOV"] ~= nil then fovRadius = decoded.Sliders["Tamaño del FOV"] secureLoadToggle(UIElements.SliFOVSize, fovRadius) end
+                    if decoded.Sliders["Delay Triggerbot"] ~= nil then triggerbotDelay = decoded.Sliders["Delay Triggerbot"] end
                     if decoded.Sliders["Tamaño de Hitbox"] ~= nil then hitboxSize = decoded.Sliders["Tamaño de Hitbox"] end
                     if decoded.Sliders["Tamaño Hitbox Grande"] ~= nil then hitboxBigSize = decoded.Sliders["Tamaño Hitbox Grande"] end
                     if decoded.Sliders["Volumen Kill Sound"] ~= nil then
