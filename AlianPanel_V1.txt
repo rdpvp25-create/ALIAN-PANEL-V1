@@ -1,25 +1,3 @@
---[[
-===============================================================================
-                         ALIAN PANEL V1 — AVISO DE AUTORÍA
-===============================================================================
-Autor / proyecto: ALIAN PANEL V1
-Copyright (c) 2026 ALIAN PANEL V1. Todos los derechos reservados.
-
-Este archivo y sus elementos originales de marca, diseño y presentación
-pertenecen a su autor, siempre que este tenga los derechos correspondientes.
-
-NO SE AUTORIZA, SIN PERMISO ESCRITO DEL TITULAR:
-- Quitar o reemplazar los créditos de autoría.
-- Redistribuir el proyecto atribuyéndoselo a otra persona.
-- Publicar copias modificadas como si fueran el proyecto original.
-
-La modificación técnica de una copia no transfiere la autoría del proyecto.
-Este aviso identifica la autoría, pero no impide técnicamente editar el archivo.
-
-===============================================================================
-]]
-
--- ===== ALIAN PANEL V1 =====
 Players = game:GetService("Players")
 RunService = game:GetService("RunService")
 UserInputService = game:GetService("UserInputService")
@@ -318,15 +296,6 @@ rainbowLabels = {}
 rainbowGradients = {}
 rainbowLastScan = 0
 
-function hasTitleLabel(obj)
-    for _, sub in ipairs(obj:GetDescendants()) do
-        if (sub:IsA("TextLabel") or sub:IsA("TextButton")) and sub.Text == "ALIAN PANEL V1" then
-            return true
-        end
-    end
-    return false
-end
-
 function scanRainbowTargets()
     for label in pairs(rainbowLabels) do
         if not label.Parent then rainbowLabels[label] = nil end
@@ -342,27 +311,41 @@ function scanRainbowTargets()
     if okcg and cg then table.insert(roots, cg) end
 
     for _, root in ipairs(roots) do
-        for _, d in ipairs(root:GetDescendants()) do
-            if (d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox")) and d.Text == "ALIAN PANEL V1" then
+        local descendants = root:GetDescendants()
+        local titleContainers = {}
+
+        for _, d in ipairs(descendants) do
+            local isTextObject = d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox")
+            if isTextObject and d.Text == "ALIAN PANEL V1" then
                 rainbowLabels[d] = true
-            elseif d:IsA("UIGradient") then
-                local parent = d.Parent
-                if parent and hasTitleLabel(parent) then
-                    rainbowGradients[d] = true
+                if d:IsA("TextLabel") or d:IsA("TextButton") then
+                    local ancestor = d.Parent
+                    while ancestor do
+                        titleContainers[ancestor] = true
+                        if ancestor == root then break end
+                        ancestor = ancestor.Parent
+                    end
                 end
+            end
+        end
+
+        for _, d in ipairs(descendants) do
+            if d:IsA("UIGradient") and d.Parent and titleContainers[d.Parent] then
+                rainbowGradients[d] = true
             end
         end
     end
 end
 
 scanRainbowTargets()
+rainbowLastScan = os.clock()
 
 RunService.RenderStepped:Connect(function(dt)
     if not rainbowEnabled then return end
     rainbowHue = (rainbowHue + dt * 0.35) % 1
 
     local now = os.clock()
-    if now - rainbowLastScan > 2 then
+    if now - rainbowLastScan > 5 then
         rainbowLastScan = now
         scanRainbowTargets()
     end
@@ -992,8 +975,7 @@ end
 
 function AutoTeleportMainAlt:FindVoteRemote()
     local pkgs = ReplicatedStorage:FindFirstChild("Packages")
-    local net = pkgs and pkgs:FindFirstChild("Networking")
-    local r = net and net:FindFirstChild("RF/Voting/Vote")
+    local net = pkgs and pkgs:FindFirstChild("Networking")    local r = net and net:FindFirstChild("RF/Voting/Vote")
     if r and r:IsA("RemoteFunction") then return r end
     return nil
 end
@@ -1015,8 +997,7 @@ function AutoTeleportMainAlt:VoteMap()
     if self.VotedMap == s.Game then return end
     local now = os.clock()
     if now - (self.LastVote or 0) < self.VoteCooldown then return end
-    self.LastVote = now
-    local target = self:FindVisibleMapVote()
+    self.LastVote = now    local target = self:FindVisibleMapVote()
     local rf = self:FindVoteRemote()
     if not (target and rf) then return end
     self.VotedMap = s.Game
@@ -1992,8 +1973,7 @@ FLY_PAD = 8
 
 flyTouchGui = Instance.new("ScreenGui")
 flyTouchGui.Name = "AlianFlyControls"
-flyTouchGui.ResetOnSpawn = false
-flyTouchGui.DisplayOrder = 998
+flyTouchGui.ResetOnSpawn = falseflyTouchGui.DisplayOrder = 998
 flyTouchGui.Parent = player:WaitForChild("PlayerGui")
 
 function resetHoldButtons(registro)    for _, reset in ipairs(registro) do pcall(reset) end
@@ -2016,8 +1996,7 @@ function createFlyPanel(ancho, alto, posicion, accent)
     s.Transparency = 0.2
     attachDragHandler(frame, frame)
 
-    local centro = Instance.new("Frame")
-    centro.Name = "Centro"
+    local centro = Instance.new("Frame")    centro.Name = "Centro"
     centro.Size = UDim2.fromOffset(26, 26)
     centro.AnchorPoint = Vector2.new(0.5, 0.5)
     centro.Position = UDim2.fromScale(0.5, 0.5)
@@ -2392,32 +2371,35 @@ removedFolder = Instance.new("Folder")
 removedFolder.Name = "AlianRemovedStructures"
 removedFolder.Parent = game:GetService("ReplicatedStorage")
 
-function checkStructurePart(part, myPos)
-    if not part or not part:IsA("BasePart") then return false end
-    if part:IsA("Terrain") then return false end
-    if not part.Anchored then return false end
-    if not part.CanCollide then return false end
+function checkStructurePart(part, myPos, characterSet)
+    if not part or not part.Parent or not part:IsA("BasePart") then return false end
+    if not part:IsDescendantOf(workspace) then return false end
+    if not part.Anchored or not part.CanCollide then return false end
     if part.Transparency >= 0.9 and not structIncludeTransparent then return false end
     if part.Name == "HumanoidRootPart" then return false end
+
+    local size = part.Size
+    if size.X * size.Y * size.Z < 0.4 then return false end
+    if not structIncludeFloors and size.Y <= 2.5 and (size.X * size.Z) >= 300 then return false end
+    if myPos and (part.Position - myPos).Magnitude > structRadius then return false end
+
     if part:FindFirstChildWhichIsA("Humanoid") then return false end
     if part:FindFirstAncestor("PadZones") then return false end
     if part:FindFirstAncestor("SpawnablesClient") then return false end
 
-    local myChar = player.Character
-    if myChar and part:IsDescendantOf(myChar) then return false end
-    for _, p in ipairs(Players:GetPlayers()) do
-        local c = p.Character
-        if c and part:IsDescendantOf(c) then return false end
-    end
-
-    if part.Size.X * part.Size.Y * part.Size.Z < 0.4 then return false end
-
-    if not structIncludeFloors then
-        if part.Size.Y <= 2.5 and (part.Size.X * part.Size.Z) >= 300 then return false end
-    end
-
-    if myPos then
-        if (part.Position - myPos).Magnitude > structRadius then return false end
+    if characterSet then
+        local ancestor = part
+        while ancestor and ancestor ~= workspace do
+            if characterSet[ancestor] then return false end
+            ancestor = ancestor.Parent
+        end
+    else
+        local myChar = player.Character
+        if myChar and part:IsDescendantOf(myChar) then return false end
+        for _, p in ipairs(Players:GetPlayers()) do
+            local character = p.Character
+            if character and part:IsDescendantOf(character) then return false end
+        end
     end
 
     return true
@@ -2448,15 +2430,49 @@ function stashStructure(part)
     pcall(function() part.Parent = removedFolder end)
 end
 
+structureOverlapParams = nil
+pcall(function()
+    local params = OverlapParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.RespectCanCollide = true
+    structureOverlapParams = params
+end)
+
 function clearStructuresNearby()
     local char = player.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp then return 0 end
+
     local myPos = hrp.Position
+    local characterSet = {}
+    local excludedCharacters = {}
+    for _, targetPlayer in ipairs(Players:GetPlayers()) do
+        local character = targetPlayer.Character
+        if character then
+            characterSet[character] = true
+            table.insert(excludedCharacters, character)
+        end
+    end
+
+    local candidates
+    if structureOverlapParams then
+        local queryOK, nearbyParts = pcall(function()
+            structureOverlapParams.FilterDescendantsInstances = excludedCharacters
+            return workspace:GetPartBoundsInRadius(myPos, structRadius, structureOverlapParams)
+        end)
+        if queryOK and type(nearbyParts) == "table" then
+            candidates = nearbyParts
+        end
+    end
+
+    if not candidates then
+        candidates = workspace:GetDescendants()
+    end
+
     local count = 0
-    for _, d in ipairs(workspace:GetDescendants()) do
-        if checkStructurePart(d, myPos) then
-            stashStructure(d)
+    for _, part in ipairs(candidates) do
+        if checkStructurePart(part, myPos, characterSet) then
+            stashStructure(part)
             count = count + 1
         end
     end
@@ -2955,7 +2971,6 @@ task.spawn(function()
             end
         end
         if not targetPlayer then continue end
-
         -- filtro aliados / equipo / lobby / muerto / forcefield
         if not isValidEnemy(targetPlayer) then continue end
 
@@ -2980,7 +2995,6 @@ end)
 Tabs.Aim:Space()
 Tabs.Aim:Divider()
 Tabs.Aim:Space()
-
 Tabs.Aim:Section({ Title = "Silent Aim + Fov", Icon = "solar:radar-bold" })
 
 UIElements.TogSilentAimManual = Tabs.Aim:Toggle({
@@ -3955,7 +3969,6 @@ function applyAnimPack(customData)
             SwimIdle = getAnim("swimidle", "SwimIdle") or 507785072
         }
     end
-
     animate.Disabled = true
     task.wait(0.1)
 
@@ -3982,7 +3995,6 @@ function applyAnimPack(customData)
 
     task.wait(0.1)
     animate.Disabled = false
-
     local hum = char:FindFirstChildOfClass("Humanoid")
     if hum then
         hum:ChangeState(Enum.HumanoidStateType.Landed)
@@ -4344,7 +4356,7 @@ end
 for _, p in ipairs(Players:GetPlayers()) do hookKillPlayer(p) end
 Players.PlayerAdded:Connect(hookKillPlayer)
 
-OriginalGunVolumes = {}
+OriginalGunVolumes = setmetatable({}, { __mode = "k" })
 HookedGunSounds = setmetatable({}, { __mode = "k" })
 
 function muteOwnSound(s)
@@ -4956,7 +4968,6 @@ end
 function emoteOptionLabel(emote) return emote.Name .. " (" .. emote.Id .. ")" end
 
 Tabs.Emotes:Section({ Title = "Emotes disponibles", Icon = "solar:emoji-funny-circle-bold" })
-
 EmoteDropdown = Tabs.Emotes:Dropdown({
     Title = "Emote",
     Desc = "Elige un emote para tu personaje (requiere avatar R15)",
@@ -4983,7 +4994,6 @@ Tabs.Emotes:Button({ Title = "Reproducir emote", Desc = "Reproduce el emote sele
     if SelectedEmoteId then playEmote(SelectedEmoteId, SelectedEmoteLoop) end
 end })
 Tabs.Emotes:Button({ Title = "Detener emote", Desc = "Detiene el emote actual", Icon = "solar:close-circle-bold", Variant = "Danger", Callback = function() stopEmote() end })
-
 Tabs.Emotes:Section({ Title = "IDs de emotes", Icon = "solar:playlist-bold" })
 NewEmoteName, NewEmoteId = "", ""
 NewEmoteLoop = true
